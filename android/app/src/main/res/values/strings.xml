@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">oziDesk</string>
+    <string name="accessibility_service_label">oziDesk Remote Control</string>
+    <string name="accessibility_service_description">Allows low-latency remote mouse and keyboard control of this Android device from your PC.</string>
+</resources>

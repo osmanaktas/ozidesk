@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>oziDesk — Low-Latency Android Remote Control</title>
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.png" alt="oziDesk" class="brand-logo-img" />
+        <div>
+          <div class="brand-title">oziDesk</div>
+          <div class="brand-sub">Low-Latency Android Remote Control</div>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="quick-connect">
+          <input id="quickDeviceId" type="text" placeholder="Device ID (e.g. 482-910-334)" autocomplete="off" />
+          <input id="quickPin" type="password" placeholder="PIN (optional)" class="pin-input" autocomplete="off" />
+          <button id="quickConnectBtn" class="btn btn-primary">Connect</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span id="serverBadge" class="status-pill offline">
+          <span class="dot"></span> Connecting...
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="main-grid">
+      <!-- Sidebar: Online Devices -->
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <h2>Online Devices</h2>
+          <span id="deviceCount" class="count-badge">0</span>
+        </div>
+
+        <div id="deviceList" class="device-list">
+          <div class="empty-state">
+            <div class="empty-icon">📱</div>
+            <p>No devices connected yet.</p>
+            <small>Launch the oziDesk app on your Android device and it will appear here automatically.</small>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="hint-title">Controls</div>
+          <ul class="hint-list">
+            <li><span>Left Click / Drag</span><strong>Tap / Swipe</strong></li>
+            <li><span>Right Click</span><strong>Back</strong></li>
+            <li><span>Middle Click</span><strong>Home</strong></li>
+            <li><span>Mouse Wheel</span><strong>Scroll</strong></li>
+            <li><span>Keyboard / Ctrl+V</span><strong>Direct Type / Paste</strong></li>
+          </ul>
+        </div>
+      </aside>
+
+      <!-- Viewer Stage -->
+      <section class="viewer-area">
+        <!-- Session Toolbar -->
+        <div class="session-toolbar" id="sessionToolbar">
+          <div class="session-info">
+            <span id="activeDeviceName" class="active-name">No Device Selected</span>
+            <span id="statsLatency" class="metric-chip">-- ms</span>
+            <span id="statsFps" class="metric-chip">0 FPS</span>
+            <span id="statsRes" class="metric-chip">--×--</span>
+          </div>
+
+          <div class="session-controls">
+            <select id="qualitySelect" class="select-control" title="Stream Quality">
+              <option value="low">Ultra Fast (720p · 1.5 Mbps)</option>
+              <option value="balanced" selected>Balanced (960p · 2.5 Mbps)</option>
+              <option value="high">High Quality (1280p · 5 Mbps)</option>
+            </select>
+            <button id="btnKeyframe" class="btn btn-ghost" title="Request Keyframe">⟳</button>
+            <button id="btnFullscreen" class="btn btn-ghost" title="Fullscreen">⛶</button>
+            <button id="btnDisconnect" class="btn btn-danger" disabled>Disconnect</button>
+          </div>
+        </div>
+
+        <!-- Warning banner if permissions missing -->
+        <div id="permBanner" class="perm-banner hidden"></div>
+
+        <!-- Video Canvas Container -->
+        <div class="canvas-stage" id="canvasStage" tabindex="0">
+          <div id="idleOverlay" class="idle-overlay">
+            <div class="idle-card">
+              <img src="/icon.png" alt="oziDesk" class="idle-logo-img" />
+              <h3>Select a Device to Control</h3>
+              <p>Click any online Android device on the left to start an automatic hardware-accelerated H.264 remote session.</p>
+            </div>
+          </div>
+
+          <div class="screen-wrapper hidden" id="screenWrapper">
+            <canvas id="videoCanvas"></canvas>
+            <div id="touchRipple" class="touch-ripple"></div>
+          </div>
+        </div>
+
+        <!-- Android Navigation & Quick Text Bar -->
+        <div class="bottom-bar" id="bottomBar">
+          <div class="nav-buttons">
+            <button class="nav-btn" data-sys="back" title="Back (Right Click)">◀ Back</button>
+            <button class="nav-btn" data-sys="home" title="Home">● Home</button>
+            <button class="nav-btn" data-sys="recents" title="Recents">■ Recents</button>
+            <button class="nav-btn" data-sys="notifications" title="Notifications">🔔 Alerts</button>
+            <button class="nav-btn" data-sys="vol_down" title="Volume Down">🔉</button>
+            <button class="nav-btn" data-sys="vol_up" title="Volume Up">🔊</button>
+            <button class="nav-btn" data-sys="wake" title="Wake Screen">☀ Wake</button>
+            <button class="nav-btn" data-sys="lock" title="Lock Screen">🔒 Lock</button>
+          </div>
+
+          <div class="text-bar">
+            <input id="textInputBar" type="text" placeholder="Send text to device (UTF-8 supported)..." />
+            <button id="sendTextBtn" class="btn btn-secondary">Send</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
