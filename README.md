@@ -113,6 +113,8 @@ Put **Cloudflare Tunnel**, **Caddy**, or **Nginx** in front of port `8787` to en
    - **oziDesk PC Keyboard** *(optional, recommended for Termux/terminals)* — enable under *Android Settings → System → Languages & Input*
 4. Tap **Start Automatic Remote Access** once to approve screen capture. Your device will immediately appear online in the PC dashboard.
 
+> **Using Termux?** See the [Termux 24/7 Background & Remote Keyboard Guide](docs/TERMUX_SETUP.md) for full terminal shortcut support and uninterrupted background execution.
+
 ### Option B: Build from Source & Auto-Provision via USB (Windows)
 
 ```bash
@@ -149,7 +151,8 @@ oziDesk/
 │   ├── start-internet-server.ps1   # One-click PC server + Cloudflare Tunnel (zero setup)
 │   └── setup-usb-device.ps1        # One-command USB APK install & automatic permission setup
 └── docs/
-    └── dashboard.png               # PC control dashboard screenshot
+    ├── dashboard.png               # PC control dashboard screenshot
+    └── TERMUX_SETUP.md             # Termux 24/7 background & keyboard setup guide
 ```
 
 ## License
