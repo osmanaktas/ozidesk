@@ -8,10 +8,14 @@
   <img src="docs/dashboard.png" alt="oziDesk PC Control Dashboard" width="100%" />
 </p>
 
+<p align="center">
+  <a href="https://github.com/osmanaktas/ozidesk/releases/latest"><strong>⬇ Download Latest Android APK (Releases)</strong></a>
+</p>
+
 ## Why oziDesk?
 
 - **No External Server or Domain Required:** Launch directly on your own PC and get an instant encrypted `wss://` Internet endpoint via Cloudflare Tunnel — no VPS to rent, no domain to buy, no router ports to open.
-- **Private & Secure by Design:** Zero third-party accounts, zero central relay brokers, zero cloud telemetry. Traffic travels end-to-end over TLS (`wss://`) directly between your Android device and your own PC (or your own self-hosted server), with optional Device PIN protection.
+- **Private & Secure by Design:** Zero third-party accounts, zero central relay brokers, zero cloud telemetry. Traffic travels end-to-end over TLS (`wss://`) directly between your Android device and your own PC (or your own self-hosted server), with optional Device PIN and server token protection.
 - **Ultra-Low-Latency Hardware H.264 Streaming:** Captures directly from Android `MediaProjection` into hardware `MediaCodec` (`video/avc`), relays raw Annex-B NAL units with zero re-encoding, and decodes on your PC GPU via browser **WebCodecs (`VideoDecoder`)**.
 - **Full Mouse & Universal Keyboard Control:**
   - Left click, drag, long press, mouse wheel scroll, right-click (`Back`), middle-click (`Home`).
@@ -19,13 +23,118 @@
 - **Automatic & Unattended Access:** Starts automatically on boot (`BootReceiver`), reconnects automatically with exponential backoff, and begins streaming immediately when your PC connects.
 - **Zero Google Play Services Dependency:** Pure standard Android APIs (Android 8.0+ / API 26+).
 
+---
+
+## How to Run the Server
+
+### Prerequisites
+- **Node.js 18+** (Node 22 recommended)
+- Chrome or Edge on the PC (for hardware-accelerated **WebCodecs** H.264 decoding)
+
+### Option 1: One-Click on Windows (PC + Instant Cloudflare Tunnel)
+
+No VPS, no domain, and no Cloudflare account required:
+
+```powershell
+git clone https://github.com/osmanaktas/ozidesk.git
+cd ozidesk/server
+npm install
+cd ..
+.\scripts\start-internet-server.ps1
+```
+
+What this script does automatically:
+1. Starts the oziDesk relay & web dashboard on `http://localhost:8787`.
+2. Downloads `cloudflared.exe` (if not already present) and opens a temporary encrypted Cloudflare Tunnel (`https://<random>.trycloudflare.com`).
+3. Copy that `https://...trycloudflare.com` URL into the Android app (it automatically upgrades to `wss://`).
+
+To use a custom port:
+```powershell
+.\scripts\start-internet-server.ps1 -Port 9000
+```
+
+### Option 2: Manual Start (Windows / Linux / macOS)
+
+Start the Node.js server directly:
+
+```bash
+cd server
+npm install
+npm start
+```
+
+- Open the PC dashboard in Chrome/Edge at: **`http://localhost:8787`**
+- To expose it securely over the Internet from your PC without port forwarding, run [Cloudflare Tunnel (`cloudflared`)](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation/) in a second terminal:
+
+```bash
+cloudflared tunnel --url http://localhost:8787
+```
+
+### Option 3: Self-Host with Docker (VPS / Always-On Server)
+
+```bash
+cd server
+docker build -t ozidesk-server .
+docker run -d \
+  --name ozidesk \
+  --restart always \
+  -p 8787:8787 \
+  -e PORT=8787 \
+  ozidesk-server
+```
+
+Put **Cloudflare Tunnel**, **Caddy**, or **Nginx** in front of port `8787` to enable TLS (`https://` / `wss://`).
+
+### Server Configuration & Endpoints
+
+| Environment Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `8787` | HTTP & WebSocket listen port |
+| `OZIDESK_TOKEN` | *(empty)* | Optional shared secret token (`?token=...` or `x-ozidesk-token` header) |
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /` | PC WebCodecs remote control dashboard |
+| `GET /api/health` | Server health check, uptime, online device & viewer counts |
+| `GET /api/devices` | JSON list of currently connected Android devices |
+| `WS /ws/agent` | Outbound WebSocket endpoint for Android agents |
+| `WS /ws/viewer` | WebSocket endpoint for PC browser viewers |
+
+---
+
+## Android App Setup
+
+### Option A: Download Prebuilt APK (Fastest)
+1. Download **`oziDesk-v1.0.0.apk`** from the [Releases](https://github.com/osmanaktas/ozidesk/releases/latest) page and install it on your Android device (Android 8.0+).
+2. Open **oziDesk** and enter your server/tunnel URL (e.g. `https://xxxx.trycloudflare.com`).
+3. Grant the one-time permissions shown on screen:
+   - **Accessibility** (`oziDesk Remote Control`) — for remote mouse & touch control
+   - **Battery Exemption** — keeps the agent alive in the background
+   - **oziDesk PC Keyboard** *(optional, recommended for Termux/terminals)* — enable under *Android Settings → System → Languages & Input*
+4. Tap **Start Automatic Remote Access** once to approve screen capture. Your device will immediately appear online in the PC dashboard.
+
+### Option B: Build from Source & Auto-Provision via USB (Windows)
+
+```bash
+cd android
+./gradlew assembleDebug
+```
+
+Then install and auto-enable Accessibility, Battery exemption, MediaProjection, and oziDesk PC Keyboard in one command:
+
+```powershell
+.\scripts\setup-usb-device.ps1 -ServerUrl "https://your-tunnel-url.trycloudflare.com"
+```
+
+---
+
 ## Project Structure
 
 ```text
 oziDesk/
 ├── server/                         # Node.js Relay & WebCodecs PC Dashboard
 │   ├── server.js                   # Zero-copy binary H.264 & control WebSocket relay
-│   ├── Dockerfile                  # Optional container for self-hosting on any VPS/server
+│   ├── Dockerfile                  # Container image for self-hosting on any VPS/server
 │   └── public/                     # Hardware-accelerated WebCodecs PC dashboard
 ├── android/                        # Kotlin Android Agent APK (minSdk 26)
 │   └── app/src/main/java/com/ozidesk/agent/
@@ -42,47 +151,6 @@ oziDesk/
 └── docs/
     └── dashboard.png               # PC control dashboard screenshot
 ```
-
-## Quick Start (Zero Server, Zero Domain)
-
-### 1. Launch Directly on Your PC via Cloudflare Tunnel
-
-```powershell
-cd server
-npm install
-cd ..
-.\scripts\start-internet-server.ps1
-```
-
-- Opens your local PC dashboard at `http://localhost:8787` (Chrome / Edge).
-- Automatically creates an encrypted Cloudflare Tunnel (`https://*.trycloudflare.com` / `wss://`) — no Cloudflare account, no domain, no port forwarding needed.
-
-### 2. Build & Install the Android APK
-
-```bash
-cd android
-./gradlew assembleDebug
-```
-
-Install `android/app/build/outputs/apk/debug/app-debug.apk` on your Android device, or provision automatically over USB (Windows):
-
-```powershell
-.\scripts\setup-usb-device.ps1 -ServerUrl "https://your-tunnel-url.trycloudflare.com"
-```
-
-Tap **Start Automatic Remote Access** once on your Android device — it appears online in your PC dashboard immediately and can be controlled over 4G/5G or any Wi-Fi network worldwide.
-
-### 3. Optional: Run on Your Own Server (Docker)
-
-If you prefer a permanent always-on relay on your own VPS/server instead of your PC:
-
-```bash
-cd server
-docker build -t ozidesk-server .
-docker run -d -p 8787:8787 --restart always --name ozidesk ozidesk-server
-```
-
-Connect your own Cloudflare Tunnel, Caddy, or Nginx in front of port `8787` for `wss://`.
 
 ## License
 
