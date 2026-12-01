@@ -29,7 +29,8 @@ Write-Host "Opening Internet tunnel (wss://*.trycloudflare.com)... Paste the gen
 Write-Host "Press Ctrl+C to stop.`n" -ForegroundColor DarkGray
 
 try {
-    & $cfExe tunnel --url "http://localhost:$Port"
+    # Use HTTP/2 over TCP 443 + IPv4 for maximum reliability across ISPs/firewalls
+    & $cfExe tunnel --protocol http2 --edge-ip-version 4 --url "http://localhost:$Port"
 } finally {
     if ($nodeProc -and -not $nodeProc.HasExited) {
         Stop-Process -Id $nodeProc.Id -Force -ErrorAction SilentlyContinue
