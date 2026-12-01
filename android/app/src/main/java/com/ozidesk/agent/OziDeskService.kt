@@ -59,6 +59,10 @@ class OziDeskService : Service() {
             private set
 
         @Volatile
+        var isStreaming: Boolean = false
+            private set
+
+        @Volatile
         var statusListener: (() -> Unit)? = null
 
         @Volatile
@@ -326,12 +330,18 @@ class OziDeskService : Service() {
             }
             "input" -> {
                 val action = msg.optString("action", "")
-                val handledByIme = if (action == "text" || action == "key" || action == "ctrl_key") {
-                    OziDeskImeService.instance?.handleKeyboardInput(msg) == true
+                if (action == "text" || action == "key" || action == "ctrl_key") {
+                    val ime = OziDeskImeService.instance
+                    if (ime != null && ime.isInputReady) {
+                        ime.handleKeyboardInput(msg) { handled ->
+                            if (!handled) {
+                                RemoteControlService.instance?.handleInput(msg)
+                            }
+                        }
+                    } else {
+                        RemoteControlService.instance?.handleInput(msg)
+                    }
                 } else {
-                    false
-                }
-                if (!handledByIme) {
                     RemoteControlService.instance?.handleInput(msg)
                 }
             }
@@ -399,6 +409,7 @@ class OziDeskService : Service() {
             }
         )
         encoder = enc
+        isStreaming = true
         enc.start()
         updateNotification()
     }
@@ -406,6 +417,8 @@ class OziDeskService : Service() {
     private fun stopEncoder() {
         encoder?.stop()
         encoder = null
+        isStreaming = false
+        OziDeskImeService.instance?.restorePreviousKeyboardIfIdle()
         sendStatusUpdate()
         updateNotification()
     }

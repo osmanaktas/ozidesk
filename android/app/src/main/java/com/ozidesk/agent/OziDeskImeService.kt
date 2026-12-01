@@ -2,6 +2,7 @@ package com.ozidesk.agent
 
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -9,6 +10,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,6 +19,7 @@ import org.json.JSONObject
 /**
  * Lightweight remote InputMethodService (IME) so PC keyboard input works universally
  * across Termux, terminals, games, WebViews, Flutter apps, and standard Android fields.
+ * Automatically restores the device's normal keyboard when no PC session is active.
  */
 class OziDeskImeService : InputMethodService() {
 
@@ -24,13 +27,16 @@ class OziDeskImeService : InputMethodService() {
         @Volatile
         var instance: OziDeskImeService? = null
             private set
-
-        val isReady: Boolean
-            get() = instance?.currentInputConnection != null
     }
 
     private val tag = "OziDeskIME"
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var inputSessionActive: Boolean = false
+
+    val isInputReady: Boolean
+        get() = inputSessionActive && currentInputConnection != null
 
     override fun onCreate() {
         super.onCreate()
@@ -45,8 +51,43 @@ class OziDeskImeService : InputMethodService() {
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    override fun onEvaluateInputViewShown(): Boolean {
+        super.onEvaluateInputViewShown()
+        return true
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        inputSessionActive = true
+        // If no PC viewer is actively streaming, switch back to the device's normal keyboard
+        if (!OziDeskService.isStreaming) {
+            restorePreviousKeyboardIfIdle()
+        }
+    }
+
+    override fun onFinishInput() {
+        inputSessionActive = false
+        super.onFinishInput()
+    }
+
+    fun restorePreviousKeyboardIfIdle() {
+        mainHandler.post {
+            if (OziDeskService.isStreaming) return@post
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    switchToPreviousInputMethod()
+                } else {
+                    val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                    @Suppress("DEPRECATION")
+                    imm.switchToLastInputMethod(window?.window?.attributes?.token)
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "Could not switch to previous IME: ${e.message}")
+            }
+        }
+    }
+
     override fun onCreateInputView(): View {
-        // Ultra-compact single-row bar so it doesn't cover Termux or apps
         val density = resources.displayMetrics.density
         val padH = (12 * density).toInt()
         val padV = (6 * density).toInt()
@@ -72,6 +113,9 @@ class OziDeskImeService : InputMethodService() {
             setPadding((10 * density).toInt(), (4 * density).toInt(), (10 * density).toInt(), (4 * density).toInt())
             setOnClickListener {
                 try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && switchToPreviousInputMethod()) {
+                        return@setOnClickListener
+                    }
                     val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
                     imm.showInputMethodPicker()
                 } catch (_: Exception) {}
@@ -85,17 +129,24 @@ class OziDeskImeService : InputMethodService() {
 
     /**
      * Handles keyboard input directly via currentInputConnection.
-     * Returns true if handled via IME, false if caller should fall back to AccessibilityService.
+     * Invokes onResult(false) if the input connection is inactive or rejects the input,
+     * allowing the caller to fall back to AccessibilityService (e.g. for Search bars).
      */
-    fun handleKeyboardInput(msg: JSONObject): Boolean {
-        val ic = currentInputConnection ?: return false
+    fun handleKeyboardInput(msg: JSONObject, onResult: (Boolean) -> Unit) {
         mainHandler.post {
-            val conn = currentInputConnection ?: return@post
-            when (msg.optString("action")) {
+            val conn = currentInputConnection
+            if (!inputSessionActive || conn == null) {
+                onResult(false)
+                return@post
+            }
+
+            val handled = when (msg.optString("action")) {
                 "text" -> {
                     val text = msg.optString("text", "")
                     if (text.isNotEmpty()) {
                         conn.commitText(text, 1)
+                    } else {
+                        true
                     }
                 }
                 "key" -> {
@@ -109,6 +160,8 @@ class OziDeskImeService : InputMethodService() {
                         sendKey(conn, KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
                     } else if (key == "Paste") {
                         sendKey(conn, KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+                    } else {
+                        false
                     }
                 }
                 "ctrl_key" -> {
@@ -116,17 +169,21 @@ class OziDeskImeService : InputMethodService() {
                     val code = mapAlphaKey(ch)
                     if (code != KeyEvent.KEYCODE_UNKNOWN) {
                         sendKey(conn, code, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+                    } else {
+                        false
                     }
                 }
+                else -> false
             }
+            onResult(handled)
         }
-        return true
     }
 
-    private fun sendKey(conn: android.view.inputmethod.InputConnection, keyCode: Int, metaState: Int) {
+    private fun sendKey(conn: android.view.inputmethod.InputConnection, keyCode: Int, metaState: Int): Boolean {
         val now = SystemClock.uptimeMillis()
-        conn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
-        conn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState))
+        val down = conn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
+        val up = conn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState))
+        return down || up
     }
 
     private fun mapSpecialKey(key: String): Int = when (key) {
