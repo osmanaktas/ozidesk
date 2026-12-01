@@ -1,0 +1,11 @@
+{
+  "name": "ozidesk",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Zero server, zero domain, zero port forwarding — low-latency Android remote control via Cloudflare Tunnel",
+  "scripts": {
+    "start": "node scripts/start.js",
+    "start:local": "node scripts/start.js --local",
+    "setup:usb": "powershell -ExecutionPolicy Bypass -File ./scripts/setup-usb-device.ps1"
+  }
+}

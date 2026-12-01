@@ -31,26 +31,30 @@
 - **Node.js 18+** (Node 22 recommended)
 - Chrome or Edge on the PC (for hardware-accelerated **WebCodecs** H.264 decoding)
 
-### Option 1: One-Click on Windows (PC + Instant Cloudflare Tunnel)
+### Option 1: One-Command Start (PC + Instant Cloudflare Tunnel)
 
-No VPS, no domain, and no Cloudflare account required:
+No VPS, no domain, and no Cloudflare account required (works on Windows, Linux, and macOS):
 
-```powershell
+```bash
 git clone https://github.com/osmanaktas/ozidesk.git
-cd ozidesk/server
-npm install
-cd ..
-.\scripts\start-internet-server.ps1
+cd ozidesk
+npm start
 ```
 
-What this script does automatically:
-1. Starts the oziDesk relay & web dashboard on `http://localhost:8787`.
-2. Downloads `cloudflared.exe` (if not already present) and opens a temporary encrypted Cloudflare Tunnel (`https://<random>.trycloudflare.com`).
-3. Copy that `https://...trycloudflare.com` URL into the Android app (it automatically upgrades to `wss://`).
+What `npm start` does automatically:
+1. Installs `server/` dependencies on first run if needed.
+2. Starts the oziDesk relay & PC dashboard on `http://localhost:8787`.
+3. Opens an encrypted Cloudflare Tunnel (`https://<random>.trycloudflare.com`, auto-downloading `cloudflared.exe` on Windows if missing).
+4. Copy that `https://...trycloudflare.com` URL into the Android app (it automatically upgrades to `wss://`).
+
+To run **local-only** (without Cloudflare Tunnel):
+```bash
+npm run start:local
+```
 
 To use a custom port:
 ```powershell
-.\scripts\start-internet-server.ps1 -Port 9000
+$env:PORT=9000; npm start
 ```
 
 ### Option 2: Manual Start (Windows / Linux / macOS)
