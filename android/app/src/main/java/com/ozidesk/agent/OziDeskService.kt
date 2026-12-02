@@ -88,6 +88,7 @@ class OziDeskService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var encoder: ScreenEncoder? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var screenWakeLock: PowerManager.WakeLock? = null
 
     private var currentMaxSize = 960
     private var currentBitrate = 2_500_000
@@ -139,9 +140,22 @@ class OziDeskService : Service() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "oziDesk:KeepAlive").apply {
+                setReferenceCounted(false)
                 acquire()
             }
-        } catch (_: Exception) {}
+            @Suppress("DEPRECATION")
+            screenWakeLock = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE,
+                "oziDesk:KeepScreenOn"
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Failed to acquire wake lock: ${e.message}")
+        }
+
+        RemoteControlService.instance?.setKeepScreenOn(true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -253,6 +267,7 @@ class OziDeskService : Service() {
         Log.w(tag, "WebSocket disconnected ($reason)")
         isConnectedToServer = false
         webSocket = null
+        RemoteControlService.instance?.cancelActiveTouch()
         stopEncoder()
         updateNotification()
         notifyUi()
@@ -370,6 +385,8 @@ class OziDeskService : Service() {
         }
 
         stopEncoder()
+        RemoteControlService.instance?.wakeScreen()
+        RemoteControlService.instance?.setKeepScreenOn(true)
 
         val (w, h, dpi) = getDisplayMetrics()
         lastDisplayWidth = w
@@ -418,6 +435,7 @@ class OziDeskService : Service() {
         encoder?.stop()
         encoder = null
         isStreaming = false
+        RemoteControlService.instance?.cancelActiveTouch()
         OziDeskImeService.instance?.restorePreviousKeyboardIfIdle()
         sendStatusUpdate()
         updateNotification()
@@ -505,7 +523,13 @@ class OziDeskService : Service() {
         try { webSocket?.close(1000, "service_stopped") } catch (_: Exception) {}
         webSocket = null
 
-        try { wakeLock?.release() } catch (_: Exception) {}
+        RemoteControlService.instance?.cancelActiveTouch()
+        RemoteControlService.instance?.setKeepScreenOn(false)
+
+        try { if (screenWakeLock?.isHeld == true) screenWakeLock?.release() } catch (_: Exception) {}
+        screenWakeLock = null
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
         isConnectedToServer = false
         isServiceRunning = false
         activeInstance = null

@@ -350,20 +350,25 @@
 
   videoCanvas.addEventListener('pointermove', (e) => {
     if (!isPointerDown || !connectedDeviceId) return;
+    const pos = getNormCoords(e);
+    const dist = Math.hypot(pos.x - downPos.x, pos.y - downPos.y);
+    if (!movedFar) {
+      // Ignore tiny mouse jitter so holding still triggers Android/Termux long-press reliably
+      if (dist <= 0.005) return;
+      movedFar = true;
+    }
+
     const now = performance.now();
     if (now - lastMoveSend < 16) return; // ~60Hz cap
     lastMoveSend = now;
 
-    const pos = getNormCoords(e);
-    const dist = Math.hypot(pos.x - downPos.x, pos.y - downPos.y);
-    if (dist > 0.012) movedFar = true;
     sendJson({ type: 'input', action: 'touch_move', x: pos.x, y: pos.y });
   });
 
   function finishPointer(e) {
     if (!isPointerDown) return;
     isPointerDown = false;
-    const pos = getNormCoords(e);
+    const pos = movedFar && e ? getNormCoords(e) : downPos;
     const duration = Math.round(performance.now() - downTime);
     sendJson({
       type: 'input',
@@ -379,6 +384,8 @@
 
   videoCanvas.addEventListener('pointerup', finishPointer);
   videoCanvas.addEventListener('pointercancel', finishPointer);
+  videoCanvas.addEventListener('lostpointercapture', () => finishPointer(null));
+  window.addEventListener('blur', () => finishPointer(null));
 
   // Mouse wheel -> Smooth scroll gesture
   let wheelCooldown = 0;

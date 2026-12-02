@@ -1,6 +1,6 @@
 {
   "name": "ozidesk-server",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "oziDesk ultra-low-latency Internet Relay & PC WebCodecs Remote Control Server for Android",
   "main": "server.js",
   "scripts": {

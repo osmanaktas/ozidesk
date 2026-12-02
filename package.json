@@ -1,6 +1,6 @@
 {
   "name": "ozidesk",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Zero server, zero domain, zero port forwarding — low-latency Android remote control via Cloudflare Tunnel",
   "scripts": {

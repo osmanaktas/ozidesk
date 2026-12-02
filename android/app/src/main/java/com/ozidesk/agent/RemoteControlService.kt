@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -33,12 +36,40 @@ class RemoteControlService : AccessibilityService() {
 
     private val tag = "OziDeskControl"
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val dragPoints = mutableListOf<Pair<Float, Float>>()
+
+    // Real-time continuous touch state (API 26+ StrokeDescription.continueStroke)
+    private var isTouchActive = false
+    private var strokeInFlight = false
+    private var pendingUp = false
+    private var activeStroke: GestureDescription.StrokeDescription? = null
+    private var lastStrokeX = 0f
+    private var lastStrokeY = 0f
+    private var targetX = 0f
+    private var targetY = 0f
+    private var queuedDown: Pair<Float, Float>? = null
+    private var queuedUp = false
+
+    private var keepAwakeView: View? = null
+
+    private val touchWatchdogRunnable = Runnable {
+        if (isTouchActive) {
+            Log.w(tag, "Touch watchdog triggered, releasing active touch")
+            pendingUp = true
+            queuedDown = null
+            queuedUp = false
+            if (!strokeInFlight) {
+                pumpActiveTouch()
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         Log.i(tag, "RemoteControlService connected")
+        if (OziDeskService.isServiceRunning) {
+            setKeepScreenOn(true)
+        }
         OziDeskService.notifyAccessibilityChanged()
     }
 
@@ -46,12 +77,82 @@ class RemoteControlService : AccessibilityService() {
         // Not needed for passive gesture injection
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() {
+        cancelActiveTouch()
+    }
 
     override fun onDestroy() {
+        cancelActiveTouch()
+        setKeepScreenOn(false)
+        mainHandler.removeCallbacksAndMessages(null)
         instance = null
         OziDeskService.notifyAccessibilityChanged()
         super.onDestroy()
+    }
+
+    /**
+     * Attaches or removes a 1x1 invisible TYPE_ACCESSIBILITY_OVERLAY window with FLAG_KEEP_SCREEN_ON.
+     * This prevents the tablet from sleeping on all Android OEMs without needing SYSTEM_ALERT_WINDOW.
+     */
+    fun setKeepScreenOn(enabled: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { setKeepScreenOn(enabled) }
+            return
+        }
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (enabled) {
+            if (keepAwakeView != null) return
+            try {
+                val view = View(this).apply {
+                    alpha = 0f
+                    keepScreenOn = true
+                }
+                val params = WindowManager.LayoutParams(
+                    1,
+                    1,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = 0
+                    y = 0
+                }
+                wm.addView(view, params)
+                keepAwakeView = view
+                Log.i(tag, "Keep-screen-on overlay enabled")
+            } catch (e: Exception) {
+                Log.w(tag, "Failed to attach keep-screen-on overlay: ${e.message}")
+            }
+        } else {
+            val view = keepAwakeView ?: return
+            keepAwakeView = null
+            try {
+                wm.removeViewImmediate(view)
+                Log.i(tag, "Keep-screen-on overlay removed")
+            } catch (e: Exception) {
+                Log.w(tag, "Failed to remove keep-screen-on overlay: ${e.message}")
+            }
+        }
+    }
+
+    fun cancelActiveTouch() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { cancelActiveTouch() }
+            return
+        }
+        mainHandler.removeCallbacks(touchWatchdogRunnable)
+        queuedDown = null
+        queuedUp = false
+        if (isTouchActive) {
+            pendingUp = true
+            if (!strokeInFlight) {
+                pumpActiveTouch()
+            }
+        }
     }
 
     private fun getScreenSize(): Pair<Int, Int> {
@@ -80,43 +181,23 @@ class RemoteControlService : AccessibilityService() {
         when (action) {
             "touch_down" -> {
                 val (px, py) = normToPx(msg.optDouble("x", 0.5), msg.optDouble("y", 0.5))
-                synchronized(dragPoints) {
-                    dragPoints.clear()
-                    dragPoints.add(px to py)
-                }
+                onTouchDown(px, py)
             }
             "touch_move" -> {
                 val (px, py) = normToPx(msg.optDouble("x", 0.5), msg.optDouble("y", 0.5))
-                synchronized(dragPoints) {
-                    if (dragPoints.size < 80) {
-                        dragPoints.add(px to py)
-                    }
-                }
+                onTouchMove(px, py)
             }
             "touch_up" -> {
                 val (endX, endY) = normToPx(msg.optDouble("x", 0.5), msg.optDouble("y", 0.5))
-                val isTap = msg.optBoolean("isTap", false)
-                val durationMs = msg.optLong("durationMs", 60L)
-
-                val points: List<Pair<Float, Float>>
-                synchronized(dragPoints) {
-                    dragPoints.add(endX to endY)
-                    points = dragPoints.toList()
-                    dragPoints.clear()
-                }
-
-                if (isTap || points.size <= 2 && durationMs < 250) {
-                    val holdMs = if (durationMs >= 450) durationMs.coerceAtMost(1200) else 35L
-                    dispatchTap(endX, endY, holdMs)
-                } else {
-                    dispatchPathGesture(points, durationMs.coerceIn(50L, 900L))
-                }
+                onTouchUp(endX, endY)
             }
             "tap" -> {
                 val (px, py) = normToPx(msg.optDouble("x", 0.5), msg.optDouble("y", 0.5))
-                dispatchTap(px, py, 35L)
+                val holdMs = msg.optLong("durationMs", 35L).coerceIn(20L, 1500L)
+                dispatchTap(px, py, holdMs)
             }
             "scroll" -> {
+                if (isTouchActive || strokeInFlight) return
                 val x = msg.optDouble("x", 0.5)
                 val y = msg.optDouble("y", 0.5)
                 val dx = msg.optDouble("dx", 0.0)
@@ -138,10 +219,179 @@ class RemoteControlService : AccessibilityService() {
         }
     }
 
+    private fun onTouchDown(px: Float, py: Float) {
+        val x = px.coerceAtLeast(0f)
+        val y = py.coerceAtLeast(0f)
+        resetTouchWatchdog()
+
+        if (strokeInFlight) {
+            // Previous touch is still lifting off (e.g. fast double-tap) or active; queue this down
+            queuedDown = x to y
+            queuedUp = false
+            if (isTouchActive && !pendingUp) {
+                pendingUp = true
+            }
+            return
+        }
+
+        startFreshTouch(x, y)
+    }
+
+    private fun startFreshTouch(x: Float, y: Float) {
+        isTouchActive = true
+        pendingUp = false
+        queuedDown = null
+        queuedUp = false
+        lastStrokeX = x
+        lastStrokeY = y
+        targetX = x
+        targetY = y
+
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 16L, true)
+        dispatchContinuationStroke(stroke, isFinal = false)
+    }
+
+    private fun onTouchMove(px: Float, py: Float) {
+        val x = px.coerceAtLeast(0f)
+        val y = py.coerceAtLeast(0f)
+        if (!isTouchActive) {
+            if (queuedDown != null) {
+                queuedDown = x to y
+            }
+            return
+        }
+        resetTouchWatchdog()
+        targetX = x
+        targetY = y
+        if (!strokeInFlight) {
+            pumpActiveTouch()
+        }
+    }
+
+    private fun onTouchUp(px: Float, py: Float) {
+        val x = px.coerceAtLeast(0f)
+        val y = py.coerceAtLeast(0f)
+        if (!isTouchActive) {
+            if (queuedDown != null) {
+                queuedUp = true
+            }
+            return
+        }
+        mainHandler.removeCallbacks(touchWatchdogRunnable)
+        targetX = x
+        targetY = y
+        pendingUp = true
+        if (!strokeInFlight) {
+            pumpActiveTouch()
+        }
+    }
+
+    private fun pumpActiveTouch() {
+        val prev = activeStroke
+        if (!isTouchActive || prev == null) {
+            resetTouchState()
+            consumeQueuedDown()
+            return
+        }
+
+        val dx = targetX - lastStrokeX
+        val dy = targetY - lastStrokeY
+        val moved = (dx * dx + dy * dy) > 0.25f
+
+        try {
+            if (pendingUp) {
+                val path = Path().apply {
+                    moveTo(lastStrokeX, lastStrokeY)
+                    if (moved) lineTo(targetX, targetY)
+                }
+                val dur = if (moved) 10L else 1L
+                val finalStroke = prev.continueStroke(path, 0L, dur, false)
+                lastStrokeX = targetX
+                lastStrokeY = targetY
+                dispatchContinuationStroke(finalStroke, isFinal = true)
+            } else if (moved) {
+                val path = Path().apply {
+                    moveTo(lastStrokeX, lastStrokeY)
+                    lineTo(targetX, targetY)
+                }
+                val nextStroke = prev.continueStroke(path, 0L, 16L, true)
+                lastStrokeX = targetX
+                lastStrokeY = targetY
+                dispatchContinuationStroke(nextStroke, isFinal = false)
+            } else {
+                // Stationary hold: keeps finger pressed so Android native long-press (e.g. Termux text selection) triggers live
+                val path = Path().apply { moveTo(lastStrokeX, lastStrokeY) }
+                val holdStroke = prev.continueStroke(path, 0L, 40L, true)
+                dispatchContinuationStroke(holdStroke, isFinal = false)
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "continueStroke failed: ${e.message}")
+            resetTouchState()
+            consumeQueuedDown()
+        }
+    }
+
+    private fun dispatchContinuationStroke(
+        stroke: GestureDescription.StrokeDescription,
+        isFinal: Boolean
+    ) {
+        activeStroke = if (isFinal) null else stroke
+        strokeInFlight = true
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                strokeInFlight = false
+                if (isFinal) {
+                    resetTouchState()
+                    consumeQueuedDown()
+                } else {
+                    pumpActiveTouch()
+                }
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                Log.w(tag, "Active touch gesture cancelled by system")
+                resetTouchState()
+                consumeQueuedDown()
+            }
+        }, mainHandler)
+
+        if (!dispatched) {
+            Log.w(tag, "dispatchGesture returned false")
+            resetTouchState()
+        }
+    }
+
+    private fun resetTouchState() {
+        mainHandler.removeCallbacks(touchWatchdogRunnable)
+        isTouchActive = false
+        strokeInFlight = false
+        pendingUp = false
+        activeStroke = null
+    }
+
+    private fun consumeQueuedDown() {
+        val next = queuedDown ?: return
+        val shouldLiftImmediately = queuedUp
+        queuedDown = null
+        queuedUp = false
+        resetTouchWatchdog()
+        startFreshTouch(next.first, next.second)
+        if (shouldLiftImmediately) {
+            pendingUp = true
+        }
+    }
+
+    private fun resetTouchWatchdog() {
+        mainHandler.removeCallbacks(touchWatchdogRunnable)
+        mainHandler.postDelayed(touchWatchdogRunnable, 20_000L)
+    }
+
     private fun normToPx(nx: Double, ny: Double): Pair<Float, Float> {
         val (w, h) = getScreenSize()
-        val x = (nx.coerceIn(0.0, 1.0) * (w - 1)).toFloat()
-        val y = (ny.coerceIn(0.0, 1.0) * (h - 1)).toFloat()
+        val x = (nx.coerceIn(0.0, 1.0) * (w - 1).coerceAtLeast(1)).toFloat()
+        val y = (ny.coerceIn(0.0, 1.0) * (h - 1).coerceAtLeast(1)).toFloat()
         return x to y
     }
 
@@ -350,7 +600,7 @@ class RemoteControlService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun wakeScreen() {
+    fun wakeScreen() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wl = pm.newWakeLock(
